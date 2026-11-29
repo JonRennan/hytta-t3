@@ -30,7 +30,7 @@ export const bookingTypeEnum = pgEnum("booking_type", [
 
 export class Booking {
     id: number;
-    cabinId: number | null;
+    cabinId: number;
     userId: string;
     userName: string | null;
     createdAt: Date | null;
@@ -42,7 +42,7 @@ export class Booking {
 
     constructor(
         id: number,
-        cabinId: number | null,
+        cabinId: number,
         userId: string,
         userName: string | null,
         createdAt: Date | null,

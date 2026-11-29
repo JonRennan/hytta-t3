@@ -1,7 +1,8 @@
 import {type User} from "@clerk/backend";
-import {differenceInCalendarDays, isBefore, isPast, isSameDay, isSameMonth, isWithinInterval,} from "date-fns";
+import {differenceInCalendarDays, format, isBefore, isPast, isSameDay, isSameMonth, isWithinInterval,} from "date-fns";
+import {findOverlappingBookings} from "~/lib/calendar/overlap";
 import {cn} from "~/lib/utils";
-import {type Booking, today} from "~/types";
+import {type Booking, formatDbDate, today} from "~/types";
 
 export function bookingTypeEnumToString(bookingTypeValue: string): string {
     if (bookingTypeValue === "Private") {
@@ -78,18 +79,13 @@ export function selectionContainsBooking(
         selectedDateFirst = previousSelectedDate;
         selectedDateLast = day;
     }
-    const bookingsInSelection = bookings.filter((booking) => {
-        return (
-            isWithinInterval(booking.fromDate, {
-                start: selectedDateFirst.setHours(0, 0, 0, 0),
-                end: selectedDateLast.setHours(0, 0, 0, 0),
-            }) ||
-            isWithinInterval(booking.toDate, {
-                start: selectedDateFirst.setHours(0, 0, 0, 0),
-                end: selectedDateLast.setHours(0, 0, 0, 0),
-            })
-        );
-    });
+    const bookingsInSelection = findOverlappingBookings(
+        {
+            fromDate: format(selectedDateFirst, formatDbDate),
+            toDate: format(selectedDateLast, formatDbDate),
+        },
+        bookings,
+    );
 
     return [
         !!bookingsInSelection[0],

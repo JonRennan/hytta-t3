@@ -18,8 +18,9 @@ import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue,} from "~/
 import {Calendar as ShadCalendar} from "~/components/ui/calendar";
 import {Spinner} from "~/components/ui/spinner";
 import {Textarea} from "~/components/ui/textarea";
-import {AUTHENTICATION_ERROR, NOT_FOUND, PERMISSION_ERROR, SUCCESS,} from "~/errors";
-import {getBookingIntervals, selectionContainsBooking,} from "~/lib/calendar/utils";
+import {AUTHENTICATION_ERROR, INVALID_INPUT, NOT_FOUND, OVERLAP_ERROR, PERMISSION_ERROR, SUCCESS,} from "~/errors";
+import {findOverlappingBookings} from "~/lib/calendar/overlap";
+import {getBookingIntervals} from "~/lib/calendar/utils";
 
 import {cn} from "~/lib/utils";
 import {createBooking, editBooking} from "~/server/actions";
@@ -75,22 +76,25 @@ export function BookingForm({
                 })
                 .optional(),
         })
-        .refine((data) => data.fromDate <= data.toDate, {
-            path: ["toDate"],
-            message: "Til-datoen må være lik eller etter fra-datoen.",
-        })
         .refine(
-            (data) => {
-                const selection = selectionContainsBooking(
-                    data.fromDate,
-                    data.toDate,
-                    bookings,
-                );
-                if (selection[0]) {
-                    return selection[1]!.id == bookingId;
-                }
-                return true;
+            (data) =>
+                format(data.fromDate, formatDbDate) <=
+                format(data.toDate, formatDbDate),
+            {
+                path: ["toDate"],
+                message: "Til-datoen må være lik eller etter fra-datoen.",
             },
+        )
+        .refine(
+            (data) =>
+                findOverlappingBookings(
+                    {
+                        fromDate: format(data.fromDate, formatDbDate),
+                        toDate: format(data.toDate, formatDbDate),
+                    },
+                    bookings,
+                    bookingId,
+                ).length === 0,
             {
                 path: ["toDate"],
                 message: "Hytta er allerede reservert i perioden du har valgt.",
@@ -140,6 +144,13 @@ export function BookingForm({
                     );
                 } else if (res === NOT_FOUND) {
                     toast.error("Fant ikke hytta du prøvde å reservere.");
+                } else if (res === OVERLAP_ERROR) {
+                    toast.error("Hytta er allerede reservert i perioden du har valgt.");
+                    // Keep the dialog open so the dates can be changed
+                    router.refresh();
+                    return;
+                } else if (res === INVALID_INPUT) {
+                    toast.error("Reservasjonen inneholder ugyldige verdier.");
                 } else {
                     toast.error("Noe gikk galt i opprettingen av reservasjonen.");
                 }
@@ -185,6 +196,13 @@ export function BookingForm({
                 toast.error("Du kan bare endre dine egne reservasjoner.");
             } else if (res === NOT_FOUND) {
                 toast.error("Fant ikke reservasjonen du prøvde å endre.");
+            } else if (res === OVERLAP_ERROR) {
+                toast.error("Hytta er allerede reservert i perioden du har valgt.");
+                // Keep the dialog open so the dates can be changed
+                router.refresh();
+                return;
+            } else if (res === INVALID_INPUT) {
+                toast.error("Reservasjonen inneholder ugyldige verdier.");
             } else {
                 toast.error("Noe gikk galt ved endringen av reservasjonen.");
             }
@@ -346,12 +364,22 @@ export function BookingForm({
                 />
                 {inDialog ? (
                     <DialogFooter>
-                        <Button variant={"secondary"} type="submit" className="m-auto">
+                        <Button
+                            variant={"secondary"}
+                            type="submit"
+                            className="m-auto"
+                            disabled={form.formState.isSubmitting}
+                        >
                             Reserver
                         </Button>
                     </DialogFooter>
                 ) : (
-                    <Button variant={"secondary"} type="submit" className="m-auto">
+                    <Button
+                        variant={"secondary"}
+                        type="submit"
+                        className="m-auto"
+                        disabled={form.formState.isSubmitting}
+                    >
                         Reserver
                     </Button>
                 )}

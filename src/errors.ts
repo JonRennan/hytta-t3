@@ -32,3 +32,5 @@ export const SUCCESS = "success";
 export const PERMISSION_ERROR = "permission_error";
 export const AUTHENTICATION_ERROR = "authentication_error";
 export const NOT_FOUND = "not_found";
+export const INVALID_INPUT = "invalid_input";
+export const OVERLAP_ERROR = "overlap_error";

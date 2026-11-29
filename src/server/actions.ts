@@ -2,12 +2,26 @@
 
 import {auth, currentUser} from "@clerk/nextjs/server";
 import {eq, sql} from "drizzle-orm";
-import {AUTHENTICATION_ERROR, NOT_FOUND, PERMISSION_ERROR, SUCCESS,} from "~/errors";
+import {AUTHENTICATION_ERROR, INVALID_INPUT, NOT_FOUND, OVERLAP_ERROR, PERMISSION_ERROR, SUCCESS,} from "~/errors";
 import {hasCabinAccess} from "~/lib/calendar/utils";
+import {bookingInputSchema, idSchema, isOverlapViolation, todayInNorway,} from "~/server/booking-input";
 import {db} from "~/server/db";
 import {bookings} from "~/server/db/schema";
-import {getBookingById, getCabinById, getPublicOrPrivateCabins,} from "~/server/queries";
+import {getBookingById, getCabinById, getPublicOrPrivateCabins, hasOverlappingBooking,} from "~/server/queries";
 import {type Cabin, CABIN_READ_ACCESS, CABIN_WRITE_ACCESS} from "~/types";
+
+async function insertBooking(values: typeof bookings.$inferInsert) {
+    if (await hasOverlappingBooking(values.cabinId, values)) return OVERLAP_ERROR;
+
+    try {
+        await db.insert(bookings).values(values);
+    } catch (error) {
+        // Someone else booked between the check above and the insert
+        if (isOverlapViolation(error)) return OVERLAP_ERROR;
+        throw error;
+    }
+    return SUCCESS;
+}
 
 export async function createBooking(
     cabinId: number,
@@ -16,6 +30,17 @@ export async function createBooking(
     toDate: string,
     description?: string,
 ) {
+    const input = bookingInputSchema.safeParse({
+        bookingType,
+        fromDate,
+        toDate,
+        description,
+    });
+    if (!input.success || !idSchema.safeParse(cabinId).success) {
+        return INVALID_INPUT;
+    }
+    if (input.data.fromDate < todayInNorway()) return INVALID_INPUT;
+
     const cabin = await getCabinById(cabinId);
 
     if (!cabin) {
@@ -25,16 +50,12 @@ export async function createBooking(
     const user = await currentUser();
     if (!user) {
         if (cabin.isPubliclyWriteable) {
-            await db.insert(bookings).values({
+            return insertBooking({
+                ...input.data,
                 cabinId: cabinId,
                 userId: "Anonymous",
                 userName: "Anonym",
-                bookingType: bookingType,
-                fromDate: fromDate,
-                toDate: toDate,
-                description: description,
             });
-            return SUCCESS;
         } else return AUTHENTICATION_ERROR;
     }
 
@@ -45,16 +66,12 @@ export async function createBooking(
         return PERMISSION_ERROR;
     }
 
-    await db.insert(bookings).values({
+    return insertBooking({
+        ...input.data,
         cabinId: cabinId,
         userId: user.id,
         userName: user.fullName,
-        bookingType: bookingType,
-        fromDate: fromDate,
-        toDate: toDate,
-        description: description,
     });
-    return SUCCESS;
 }
 
 export async function editBooking(
@@ -68,20 +85,44 @@ export async function editBooking(
     if (!userId) return AUTHENTICATION_ERROR;
 
     if (!bookingId) return NOT_FOUND;
+    const input = bookingInputSchema.safeParse({
+        bookingType,
+        fromDate,
+        toDate,
+        description,
+    });
+    if (!input.success || !idSchema.safeParse(bookingId).success) {
+        return INVALID_INPUT;
+    }
+
     const booking = await getBookingById(bookingId);
     if (!booking) return NOT_FOUND;
     if (booking.userId !== userId) return PERMISSION_ERROR;
 
-    await db
-        .update(bookings)
-        .set({
-            updatedAt: sql`NOW()`,
-            bookingType: bookingType,
-            fromDate: fromDate,
-            toDate: toDate,
-            description: description,
-        })
-        .where(eq(bookings.id, bookingId));
+    // A booking that has already started may keep its start date
+    if (
+        input.data.fromDate !== booking.fromDate &&
+        input.data.fromDate < todayInNorway()
+    ) {
+        return INVALID_INPUT;
+    }
+
+    if (
+        await hasOverlappingBooking(booking.cabinId, input.data, bookingId)
+    ) {
+        return OVERLAP_ERROR;
+    }
+
+    try {
+        await db
+            .update(bookings)
+            .set({...input.data, updatedAt: sql`NOW()`})
+            .where(eq(bookings.id, bookingId));
+    } catch (error) {
+        // Someone else booked between the check above and the update
+        if (isOverlapViolation(error)) return OVERLAP_ERROR;
+        throw error;
+    }
     return SUCCESS;
 }
 
@@ -89,6 +130,7 @@ export async function deleteBooking(bookingId: number) {
     const {userId} = await auth();
     if (!userId) return AUTHENTICATION_ERROR;
 
+    if (!idSchema.safeParse(bookingId).success) return INVALID_INPUT;
     const booking = await getBookingById(bookingId);
     if (!booking) return NOT_FOUND;
     if (booking.userId !== userId) return PERMISSION_ERROR;
