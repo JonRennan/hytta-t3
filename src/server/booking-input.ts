@@ -7,8 +7,8 @@ export const idSchema = z.number().int().positive();
 export const bookingInputSchema = z
     .object({
         bookingType: z.enum(bookingTypeEnum.enumValues),
-        fromDate: z.string().date(),
-        toDate: z.string().date(),
+        fromDate: z.iso.date(),
+        toDate: z.iso.date(),
         description: z.string().max(256).optional(),
     })
     .refine((data) => data.fromDate <= data.toDate, {path: ["toDate"]});

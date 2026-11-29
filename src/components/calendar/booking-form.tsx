@@ -57,17 +57,17 @@ export function BookingForm({
     const bookingFormSchema = z
         .object({
             bookingType: z.enum(bookingTypeEnum.enumValues, {
-                required_error: "En reservasjonstype er nødvendig",
+                error: "En reservasjonstype er nødvendig",
             }),
             fromDate: z
                 .date({
-                    required_error: "Velg en fra-dato.",
+                    error: "Velg en fra-dato.",
                 })
                 .min(today, {
                     message: "En reservasjon kan ikke være i fortiden",
                 }),
             toDate: z.date({
-                required_error: "Velg en til-dato.",
+                error: "Velg en til-dato.",
             }),
             description: z
                 .string()
